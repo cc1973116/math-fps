@@ -1,0 +1,15 @@
+# Free Supabase projects pause after 7 days without activity. This pings the API
+# (which runs a tiny database query) once a day so the leaderboard stays online.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: ${{ vars.VITE_API_BASE != '' }}
+    steps:
+      - run: curl --fail --silent --show-error --max-time 30 "${{ vars.VITE_API_BASE }}/health"

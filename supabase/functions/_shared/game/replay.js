@@ -1,0 +1,137 @@
+import { RULES, robotsInWave, waveOf, MODES } from './rules.js';
+import { problemFor } from './problems.js';
+
+/**
+ * Run state. The browser drives its score/HP/combo through applyEvent(), and the
+ * server re-runs the exact same function over the submitted event log, so a score
+ * on the leaderboard is always one the game rules could actually produce.
+ *
+ * Events:
+ *   { k, v, t }     shot hit an answer panel showing value v on robot k at game time t (ms)
+ *   { k, c: 1, t }  robot k reached the player at game time t
+ */
+export function createRun(seed, mode) {
+  return {
+    seed: seed >>> 0,
+    mode,
+    hp: RULES.MAX_HP,
+    score: 0,
+    combo: 1,
+    solved: 0,
+    wrong: 0,
+    wave: 1,
+    waveResolved: 0,
+    waveClearedAt: null,
+    resolved: new Set(),
+    lastT: 0,
+    lastHitT: -Infinity,
+    over: false,
+    problems: new Map(),
+  };
+}
+
+export function getProblem(run, k) {
+  let p = run.problems.get(k);
+  if (!p) {
+    p = problemFor(run.seed, k, run.mode);
+    run.problems.set(k, p);
+  }
+  return p;
+}
+
+const fail = (reason) => ({ ok: false, reason });
+
+/**
+ * Applies one event. Mutates `run` only when the event is valid.
+ * @returns {{ok: true, kind: 'correct'|'wrong'|'collide', gained: number, waveCleared: boolean, gameOver: boolean}
+ *          | {ok: false, reason: string}}
+ */
+export function applyEvent(run, ev) {
+  if (run.over) return fail('after_game_over');
+  if (!ev || typeof ev !== 'object') return fail('bad_event');
+  const { k, t } = ev;
+  if (!Number.isInteger(k) || k < 0) return fail('bad_index');
+  if (typeof t !== 'number' || !Number.isFinite(t) || t < 0) return fail('bad_time');
+  if (t < run.lastT) return fail('time_order');
+  if (waveOf(k) !== run.wave) return fail('wrong_wave');
+  if (run.resolved.has(k)) return fail('already_resolved');
+  if (run.wave > 1 && t - run.waveClearedAt < RULES.MIN_WAVE_GAP_MS) return fail('wave_too_soon');
+
+  const isCollide = ev.c === 1;
+  let kind;
+  let gained = 0;
+
+  if (isCollide) {
+    kind = 'collide';
+    run.hp = Math.max(0, run.hp - RULES.COLLIDE_DAMAGE);
+    run.combo = 1;
+  } else {
+    if (!Number.isInteger(ev.v)) return fail('bad_value');
+    if (t - run.lastHitT < RULES.MIN_HIT_INTERVAL_MS) return fail('too_fast');
+    const problem = getProblem(run, k);
+    if (!problem.options.includes(ev.v)) return fail('bad_value');
+    run.lastHitT = t;
+
+    if (ev.v === problem.answer) {
+      kind = 'correct';
+      gained = RULES.POINTS_PER_CORRECT * run.combo;
+      run.score += gained;
+      run.solved++;
+      run.combo = Math.min(run.combo + 1, RULES.MAX_COMBO);
+    } else {
+      kind = 'wrong';
+      run.wrong++;
+      run.combo = 1;
+      run.hp = Math.max(0, run.hp - RULES.WRONG_DAMAGE);
+    }
+  }
+
+  run.lastT = t;
+  if (run.hp <= 0) run.over = true;
+
+  let waveCleared = false;
+  if (kind !== 'wrong') {
+    run.resolved.add(k);
+    run.waveResolved++;
+    if (!run.over && run.waveResolved === robotsInWave(run.wave)) {
+      run.hp = Math.min(RULES.MAX_HP, run.hp + RULES.WAVE_CLEAR_HEAL);
+      run.wave++;
+      run.waveResolved = 0;
+      run.waveClearedAt = t;
+      waveCleared = true;
+    }
+  }
+
+  return { ok: true, kind, gained, waveCleared, gameOver: run.over };
+}
+
+/**
+ * Server-side check of a whole run.
+ * @param {{seed: number, mode: string, events: unknown, elapsedMs: number}} input
+ *        elapsedMs = server clock time since the session was created
+ */
+export function verifyRun({ seed, mode, events, elapsedMs }) {
+  if (!MODES.includes(mode)) return fail('bad_mode');
+  if (!Array.isArray(events)) return fail('bad_events');
+  if (events.length === 0) return fail('no_events');
+  if (events.length > RULES.MAX_EVENTS) return fail('too_many_events');
+
+  const run = createRun(seed, mode);
+  for (let i = 0; i < events.length; i++) {
+    const res = applyEvent(run, events[i]);
+    if (!res.ok) return fail(`${res.reason}@${i}`);
+  }
+  if (!run.over) return fail('not_finished');
+  if (run.lastT > elapsedMs + RULES.CLOCK_TOLERANCE_MS) return fail('clock_mismatch');
+
+  return {
+    ok: true,
+    result: {
+      score: run.score,
+      wave: run.wave,
+      solved: run.solved,
+      wrong: run.wrong,
+      durationMs: Math.round(run.lastT),
+    },
+  };
+}
