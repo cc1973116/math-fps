@@ -56,9 +56,19 @@ function setField(prefix, state, message, tone) {
   msg.className = `text-xs mt-1 min-h-4 ${tone ?? 'text-cyan-200/70'}`;
 }
 
-function setGuest(on) {
+/** Short technical reason shown under the guest notice, to help whoever runs the server. */
+function guestReason(err) {
+  if (!err) return '';
+  if (err.code === 'not_configured') return '原因：未設定伺服器網址（VITE_API_BASE）';
+  if (err.status === 0 && err.code === 'timeout') return '原因：伺服器回應逾時';
+  if (err.status === 0) return '原因：連不上伺服器（網路中斷，或伺服器的 ALLOWED_ORIGINS 不允許這個網址）';
+  return `原因：伺服器錯誤 ${err.status}（${err.code}）`;
+}
+
+function setGuest(on, err = null) {
   ui.guest = on;
   $('guest-notice').classList.toggle('hidden', !on);
+  $('guest-reason').textContent = on ? guestReason(err) : '';
   refreshStartButton();
 }
 
@@ -81,7 +91,7 @@ function refreshStartButton() {
 
 function handleNetworkError(err) {
   if (err instanceof ApiError && err.offline) {
-    setGuest(true);
+    setGuest(true, err);
     return true;
   }
   return false;
@@ -257,7 +267,7 @@ export function setupStartScreen() {
     });
   }
 
-  setGuest(!apiConfigured);
+  setGuest(!apiConfigured, apiConfigured ? null : new ApiError(0, 'not_configured'));
   if (!apiConfigured) {
     // No leaderboard server configured (e.g. local dev): guest mode only.
     ['nickname-rules', 'nickname-block', 'class-block', 'btn-retry-online'].forEach(hide);

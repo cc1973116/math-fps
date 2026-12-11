@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createHandler } from '../supabase/functions/_shared/handler.js';
+import { createHandler, normalizeOrigin } from '../supabase/functions/_shared/handler.js';
 import { loadLists, toSimplified } from './wordlists.js';
 import { simulate } from './helpers.js';
 
@@ -164,5 +164,29 @@ describe('api handler', () => {
     expect((await get('nope')).status).toBe(404);
     expect((await get('check-nickname')).status).toBe(405);
     expect((await get('health')).status).toBe(200);
+  });
+
+  it('matches allowed origins even when the setting has a path, trailing slash or capitals', async () => {
+    expect(normalizeOrigin('https://User.github.io/math-fps/')).toBe('https://user.github.io');
+    expect(normalizeOrigin(' https://user.github.io/ ')).toBe('https://user.github.io');
+    expect(normalizeOrigin('*')).toBe('*');
+    const h = createHandler({
+      db,
+      toSimplified,
+      randomSeed: () => 1,
+      hashIp: async (ip) => ip,
+      allowedOrigins: ['https://cc1973116.github.io/math-fps/', 'http://localhost:5173'],
+    });
+    const pre = (origin) =>
+      h(new Request(`${BASE}/check-nickname`, { method: 'OPTIONS', headers: { origin } }));
+    expect((await pre('https://cc1973116.github.io')).headers.get('access-control-allow-origin')).toBe(
+      'https://cc1973116.github.io',
+    );
+    expect((await pre('http://localhost:5173')).headers.get('access-control-allow-origin')).toBe(
+      'http://localhost:5173',
+    );
+    expect((await pre('https://evil.example')).headers.get('access-control-allow-origin')).toBe(
+      'https://cc1973116.github.io',
+    );
   });
 });

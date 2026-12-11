@@ -62,10 +62,15 @@ export function createHandler(deps) {
     return words;
   }
 
+  const allowed = (deps.allowedOrigins ?? ['*']).map(normalizeOrigin).filter(Boolean);
+
   function corsHeaders(req) {
     const origin = req.headers.get('origin') ?? '';
-    const allowed = deps.allowedOrigins ?? ['*'];
-    const allowOrigin = allowed.includes('*') ? '*' : allowed.includes(origin) ? origin : allowed[0] ?? '';
+    const allowOrigin = allowed.includes('*')
+      ? '*'
+      : allowed.includes(normalizeOrigin(origin))
+        ? origin
+        : (allowed[0] ?? '');
     return {
       'Access-Control-Allow-Origin': allowOrigin,
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -234,6 +239,20 @@ class HttpError extends Error {
     super(code);
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * Reduces an origin setting to scheme://host[:port], so common mistakes such as
+ * "https://user.github.io/math-fps/" or uppercase letters still match the browser's Origin header.
+ */
+export function normalizeOrigin(value) {
+  const v = String(value ?? '').trim();
+  if (v === '*') return '*';
+  try {
+    return new URL(v).origin.toLowerCase();
+  } catch {
+    return v.replace(/\/+$/, '').toLowerCase();
   }
 }
 

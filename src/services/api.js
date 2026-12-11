@@ -35,7 +35,7 @@ async function request(path, { method = 'GET', body, query } = {}) {
       signal: ctrl.signal,
     });
   } catch {
-    throw new ApiError(0, 'network');
+    throw new ApiError(0, ctrl.signal.aborted ? 'timeout' : 'network');
   } finally {
     clearTimeout(timer);
   }
