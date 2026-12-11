@@ -1,0 +1,34 @@
+{
+  "name": "math-fps",
+  "version": "0.2.0",
+  "description": "MATH FPS — 3D 兒童數學射擊遊戲",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "words:seed": "node scripts/build-word-seed.mjs",
+    "mock-api": "node scripts/mock-api.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cc1973116/math-fps.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/cc1973116/math-fps/issues"
+  },
+  "homepage": "https://github.com/cc1973116/math-fps#readme",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "opencc-js": "^1.0.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

@@ -1,0 +1,25 @@
+# Applies database migrations and deploys the `api` Edge Function. Run it by hand
+# (Actions → Deploy Supabase → Run workflow) after changing anything under supabase/.
+# Repository secrets needed:
+#   SUPABASE_ACCESS_TOKEN  (supabase.com → Account → Access Tokens)
+#   SUPABASE_PROJECT_REF   (the <ref> in https://<ref>.supabase.co)
+#   SUPABASE_DB_PASSWORD   (database password chosen when the project was created)
+name: Deploy Supabase
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: supabase link --project-ref ${{ secrets.SUPABASE_PROJECT_REF }}
+      - run: supabase db push --include-seed
+      - run: supabase functions deploy api --no-verify-jwt
