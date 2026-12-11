@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { STATE, player, input, ARENA_HALF, PLAYER_HEIGHT, PLAYER_SPEED, MAX_ACTIVE_ROBOTS, $ } from '../core/state.js';
 import { world } from '../render/world.js';
-import { spawnExplosion, spawnSparks, spawnLaserBeam, updateFX, clearFX } from '../render/fx.js';
-import { robots, answerHitboxes, spawnRobot, removeRobot, clearRobots, findRobot, updateRobots } from '../entities/robots.js';
+import { spawnSparks, spawnLaserBeam, updateFX, clearFX } from '../render/fx.js';
+import {
+  answerHitboxes, spawnRobot, clearRobots, findRobot, updateRobots, activeRobotCount, defeatRobot, hitRobot,
+  celebrateRobot,
+} from '../entities/robots.js';
 import { sound } from '../audio/SoundEngine.js';
 import { updateHUD, showFeedback, flashScreen, show, hide, updateTouchControlsVisibility } from '../ui/hud.js';
 import { createRun, applyEvent, getProblem } from '@game/replay.js';
@@ -171,8 +174,8 @@ export function fireWeapon() {
   if (res.kind === 'correct') {
     spawnLaserBeam(hit.point, 0x00ffaa);
     sound.playCorrect();
-    spawnExplosion(robot.group.position.clone(), robot.accentColor);
-    removeRobot(robot);
+    spawnSparks(hit.point, 0x00ffaa);
+    defeatRobot(robot);
     const eqClean = robot.problem.equation.replace('?', robot.problem.answer);
     showFeedback(`太棒了！${eqClean}  +${res.gained}`, 'text-emerald-300');
     flashScreen('rgba(0, 255, 170, 0.16)');
@@ -180,7 +183,7 @@ export function fireWeapon() {
     spawnLaserBeam(hit.point, 0xff2a55);
     spawnSparks(hit.point, 0xff2a55);
     sound.playWrong();
-    robot.hitShake = 0.35;
+    hitRobot(robot, value);
     showFeedback(`差一點！${value} 不是正確答案`, 'text-rose-400');
     flashScreen('rgba(255, 30, 66, 0.28)');
   }
@@ -189,9 +192,8 @@ export function fireWeapon() {
 
 function robotReachedPlayer(robot) {
   if (STATE.status !== 'playing') return; // run already ended this frame
+  celebrateRobot(robot);
   sound.playDamage();
-  spawnExplosion(robot.group.position.clone(), 0xff2a55);
-  removeRobot(robot);
   showFeedback(`小心！機器人撞到護盾了 -${RULES.COLLIDE_DAMAGE}`, 'text-rose-400');
   flashScreen('rgba(255, 20, 50, 0.45)');
   commit({ k: robot.k, c: 1, t: eventTime() });
@@ -264,7 +266,7 @@ function updateWaves(dt) {
     if (STATE.nextWaveTimer < 0) startWave(STATE.run.wave);
     return;
   }
-  if (STATE.robotsToSpawn > 0 && robots.length < MAX_ACTIVE_ROBOTS) {
+  if (STATE.robotsToSpawn > 0 && activeRobotCount() < MAX_ACTIVE_ROBOTS) {
     STATE.spawnTimer -= dt;
     if (STATE.spawnTimer <= 0) {
       const k = STATE.nextRobotIndex++;

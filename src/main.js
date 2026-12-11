@@ -8,6 +8,7 @@ import { setupStartScreen, requestStart } from './ui/startScreen.js';
 import { setupLeaderboard } from './ui/leaderboard.js';
 import { handleGameOver } from './ui/gameOver.js';
 import { sound } from './audio/SoundEngine.js';
+import { refreshNumberAtlasWhenFontsLoad } from './entities/robot/numberAtlas.js';
 
 function setupMenus() {
   const MODE_IDLE =
@@ -42,6 +43,7 @@ function setupMenus() {
 
 initHPBar();
 initWorld($('game-canvas'));
+refreshNumberAtlasWhenFontsLoad();
 setupGameControls();
 setupMenus();
 setupStartScreen();
