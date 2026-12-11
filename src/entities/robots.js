@@ -2,47 +2,44 @@ import * as THREE from 'three';
 import { ARENA_HALF, player } from '../core/state.js';
 import { world } from '../render/world.js';
 import { createLEDTexture } from '../render/textures.js';
+import { spawnColumn, spawnExplosion } from '../render/fx.js';
+import { createRobotModel } from './robot/RobotModel.js';
+import { RobotAnimator } from './robot/RobotAnimator.js';
 
-// P0: same blocky robot as the original game, rebuilt on shared geometry/materials so
-// that removing a robot frees everything it allocated (its 4 LED textures + materials).
-// P2 replaces this file with the rigged humanoid model.
+// Robot lifecycle and behaviour.
+//
+//   spawn (1 s, beams in, not targetable)
+//     → approach ⇄ strafe          walk toward the player, sometimes side-step; steer around pillars
+//     → hit (0.6 s)                wrong answer: shield bash back, slowed
+//     → down (1 s)                 correct answer: kneels, visor goes dark, then removed
+//     → celebrate (1 s)            reached the player: cheers, then teleports out
+//
+// Answers are on the shield and the two shoulder badges, shuffled per robot.
 
-const GEO = {
-  eqBoard: new THREE.BoxGeometry(2.35, 0.62, 0.12),
-  head: new THREE.BoxGeometry(0.62, 0.62, 0.56),
-  torso: new THREE.BoxGeometry(1.12, 1.15, 0.62),
-  pelvis: new THREE.BoxGeometry(0.92, 0.44, 0.54),
-  arm: new THREE.BoxGeometry(0.28, 1.08, 0.3),
-  leg: new THREE.BoxGeometry(0.34, 1.08, 0.36),
-};
+const SPAWN_TIME = 1.0;
+const DOWN_TIME = 1.0;
+const CELEBRATE_TIME = 1.0;
+const HIT_TIME = 0.6;
+const REACH_DISTANCE = 2.3;
+const ROBOT_RADIUS = 0.7;
+const TURN_RATE = 4.0; // rad/s
+const ACCEL = 7.0; // m/s²
 
-const MAT = {
-  joint: new THREE.MeshStandardMaterial({ color: 0x171d29, roughness: 0.5, metalness: 0.8 }),
-  cyan: new THREE.MeshStandardMaterial({
-    color: 0x1ee6c8, emissive: 0x0a6e60, emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.65,
-  }),
-  crimson: new THREE.MeshStandardMaterial({
-    color: 0x6b0f1a, emissive: 0x3b050b, emissiveIntensity: 0.55, roughness: 0.3, metalness: 0.65,
-  }),
-};
-
-const PANEL_SPECS = [
-  { pos: [0, 2.78, 0.32], size: [0.64, 0.54, 0.1] }, // head
-  { pos: [0, 1.92, 0.36], size: [0.84, 0.66, 0.1] }, // chest
-  { pos: [0, 1.06, 0.34], size: [0.78, 0.56, 0.1] }, // lower body
-];
-const PANEL_GEO = PANEL_SPECS.map((s) => new THREE.BoxGeometry(...s.size));
-
-/** @type {object[]} */
+/** @type {object[]} all robots in the scene, including ones playing an exit animation */
 export const robots = [];
-/** Meshes the crosshair ray can hit. */
+/** Meshes the crosshair ray can hit (only robots that can currently be answered). */
 export const answerHitboxes = [];
 
-function ledFace(text, w, h, font) {
-  const map = createLEDTexture(text, w, h, font, '#ff2222');
-  const mat = new THREE.MeshBasicMaterial({ map });
-  return mat;
-}
+const _aim = new THREE.Vector3();
+const _desired = new THREE.Vector3();
+
+export const isActive = (r) => r.state !== 'down' && r.state !== 'celebrate';
+/** Robots that still count for the wave (not playing an exit animation). */
+export const activeRobotCount = () => robots.filter(isActive).length;
+
+const clampArena = (v, margin = 0) => Math.max(-ARENA_HALF + margin, Math.min(ARENA_HALF - margin, v));
+const insidePillar = (x, z, pad = 0) => world.pillars.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + pad);
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
  * @param {number} k        global robot index in this run
@@ -50,53 +47,14 @@ function ledFace(text, w, h, font) {
  * @param {number} wave
  */
 export function spawnRobot(k, problem, wave) {
-  const group = new THREE.Group();
-  const isCrimson = Math.random() < 0.45;
-  const armor = isCrimson ? MAT.crimson : MAT.cyan;
-  const ownedMaterials = [];
-
-  const eqMat = ledFace(problem.equation, 512, 130, 74);
-  ownedMaterials.push(eqMat);
-  const j = MAT.joint;
-  const eqBoard = new THREE.Mesh(GEO.eqBoard, [j, j, j, j, eqMat, j]);
-  eqBoard.position.set(0, 3.62, 0);
-  group.add(eqBoard);
-
-  const part = (geo, mat, x, y, parent = group) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, 0);
-    parent.add(m);
-    return m;
-  };
-  part(GEO.head, armor, 0, 2.78);
-  part(GEO.torso, armor, 0, 1.82);
-  part(GEO.pelvis, MAT.joint, 0, 1.05);
-
-  const limb = (x, y, geo, offsetY) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, y, 0);
-    part(geo, armor, 0, offsetY, pivot);
-    group.add(pivot);
-    return pivot;
-  };
-  const leftArm = limb(-0.74, 2.24, GEO.arm, -0.45);
-  const rightArm = limb(0.74, 2.24, GEO.arm, -0.45);
-  const leftLeg = limb(-0.28, 0.96, GEO.leg, -0.48);
-  const rightLeg = limb(0.28, 0.96, GEO.leg, -0.48);
-
-  const panels = PANEL_SPECS.map((spec, idx) => {
-    const value = problem.options[idx];
-    const face = ledFace(String(value), 256, 200, 118);
-    ownedMaterials.push(face);
-    const panel = new THREE.Mesh(PANEL_GEO[idx], [j, j, j, j, face, j]);
-    panel.position.set(...spec.pos);
-    panel.userData = { robotIndex: k, value };
-    group.add(panel);
-    answerHitboxes.push(panel);
-    return panel;
+  const variant = Math.random() < 0.45 ? 'crimson' : 'cyan';
+  const model = createRobotModel({
+    equationTexture: createLEDTexture(problem.equation, 512, 130, 74, '#ff2222'),
+    options: problem.options,
+    variant,
   });
+  for (const c of model.carriers) c.hitbox.userData.robotIndex = k;
 
-  // Spawn at a safe distance from the player
   let sx = 0;
   let sz = 0;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -104,40 +62,81 @@ export function spawnRobot(k, problem, wave) {
     const dist = 16 + Math.random() * 8;
     sx = clampArena(player.pos.x + Math.cos(angle) * dist, 2);
     sz = clampArena(player.pos.z + Math.sin(angle) * dist, 2);
-    if (Math.hypot(sx - player.pos.x, sz - player.pos.z) > 12 && !insidePillar(sx, sz, 0.6)) break;
+    if (Math.hypot(sx - player.pos.x, sz - player.pos.z) > 12 && !insidePillar(sx, sz, 0.8)) break;
   }
-  group.position.set(sx, 0, sz);
-  world.scene.add(group);
+  model.root.position.set(sx, 0, sz);
+  model.root.rotation.y = Math.atan2(player.pos.x - sx, player.pos.z - sz);
+  world.scene.add(model.root);
+
+  const animator = new RobotAnimator(model);
+  animator.plant(model.root);
+  spawnColumn(model.root.position, model.accentHex);
 
   const robot = {
     k,
-    group,
-    leftArm,
-    rightArm,
-    leftLeg,
-    rightLeg,
-    panels,
     problem,
-    ownedMaterials,
+    model,
+    animator,
+    group: model.root,
+    accentColor: model.accentHex,
     speed: 1.65 + Math.min(wave * 0.22, 2.2) + Math.random() * 0.35,
-    walkPhase: Math.random() * Math.PI * 2,
-    hitShake: 0,
-    accentColor: isCrimson ? 0xff2a55 : 0x00ffdd,
+    // per-robot personality
+    strafeChance: 0.2 + Math.random() * 0.25,
+    strafeDir: Math.random() < 0.5 ? -1 : 1,
+    velocity: new THREE.Vector3(),
+    state: 'spawn',
+    stateT: 0,
+    decisionT: 1 + Math.random(),
+    kick: 0,
+    targetable: false,
   };
   robots.push(robot);
   return robot;
 }
 
+function setTargetable(r, on) {
+  if (r.targetable === on) return;
+  r.targetable = on;
+  for (const c of r.model.carriers) {
+    const i = answerHitboxes.indexOf(c.hitbox);
+    if (on && i < 0) answerHitboxes.push(c.hitbox);
+    if (!on && i >= 0) answerHitboxes.splice(i, 1);
+  }
+}
+
+function setState(r, state) {
+  r.state = state;
+  r.stateT = 0;
+}
+
+/** Correct answer: the robot powers down (no longer targetable) and is removed after the animation. */
+export function defeatRobot(r) {
+  setTargetable(r, false);
+  setState(r, 'down');
+  r.model.visorMat.opacity = 1;
+}
+
+/** Wrong answer on carrier `value`: shield bash and a short stagger. */
+export function hitRobot(r, value) {
+  const c = r.model.carriers.find((x) => x.value === value);
+  if (c) c.pulse = 1;
+  r.kick = 1;
+  if (isActive(r)) setState(r, 'hit');
+  // knock back a little, away from the player
+  _desired.set(r.group.position.x - player.pos.x, 0, r.group.position.z - player.pos.z).normalize();
+  r.velocity.addScaledVector(_desired, 2.5);
+}
+
+/** Reached the player: celebrates, then teleports out. */
+export function celebrateRobot(r) {
+  setTargetable(r, false);
+  setState(r, 'celebrate');
+}
+
 export function removeRobot(robot) {
+  setTargetable(robot, false);
   world.scene.remove(robot.group);
-  for (const m of robot.ownedMaterials) {
-    m.map?.dispose();
-    m.dispose();
-  }
-  robot.ownedMaterials.length = 0;
-  for (let i = answerHitboxes.length - 1; i >= 0; i--) {
-    if (answerHitboxes[i].userData.robotIndex === robot.k) answerHitboxes.splice(i, 1);
-  }
+  robot.model.dispose();
   const idx = robots.indexOf(robot);
   if (idx >= 0) robots.splice(idx, 1);
 }
@@ -150,106 +149,166 @@ export function findRobot(k) {
   return robots.find((r) => r.k === k);
 }
 
-function clampArena(v, margin = 0) {
-  return Math.max(-ARENA_HALF + margin, Math.min(ARENA_HALF - margin, v));
+// ---------------------------------------------------------------------------
+// Movement
+// ---------------------------------------------------------------------------
+function desiredVelocity(r, dist, out) {
+  const pos = r.group.position;
+  const tx = (player.pos.x - pos.x) / dist;
+  const tz = (player.pos.z - pos.z) / dist;
+  let dirX = tx;
+  let dirZ = tz;
+  let speed = r.speed;
+
+  if (r.state === 'strafe') {
+    dirX = -tz * r.strafeDir + tx * 0.25;
+    dirZ = tx * r.strafeDir + tz * 0.25;
+    speed *= 0.75;
+  }
+
+  // Steer around pillars ahead
+  for (const p of world.pillars) {
+    const px = p.x - pos.x;
+    const pz = p.z - pos.z;
+    const ahead = px * dirX + pz * dirZ;
+    if (ahead <= 0 || ahead > 4 || ahead > dist) continue;
+    const side = px * -dirZ + pz * dirX;
+    const clearance = p.radius + ROBOT_RADIUS;
+    if (Math.abs(side) < clearance) {
+      const push = (1 - Math.abs(side) / clearance) * 1.6;
+      const sgn = side >= 0 ? -1 : 1;
+      const nx = dirX + -dirZ * sgn * push;
+      const nz = dirZ + dirX * sgn * push;
+      dirX = nx;
+      dirZ = nz;
+    }
+  }
+  // Keep apart from other robots
+  for (const other of robots) {
+    if (other === r || !isActive(other)) continue;
+    const sx = pos.x - other.group.position.x;
+    const sz = pos.z - other.group.position.z;
+    const d = Math.hypot(sx, sz);
+    if (d < 2.6 && d > 0.01) {
+      dirX += (sx / d) * 0.8;
+      dirZ += (sz / d) * 0.8;
+    }
+  }
+  const len = Math.hypot(dirX, dirZ) || 1;
+  if (r.state === 'hit') speed *= 0.3;
+  return out.set((dirX / len) * speed, 0, (dirZ / len) * speed);
 }
 
-function insidePillar(x, z, pad = 0) {
-  return world.pillars.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius + pad);
+function move(r, dt, dist) {
+  desiredVelocity(r, dist, _desired);
+  const dv = _desired.sub(r.velocity);
+  const maxDv = ACCEL * dt;
+  if (dv.length() > maxDv) dv.setLength(maxDv);
+  r.velocity.add(dv);
+
+  const pos = r.group.position;
+  pos.x += r.velocity.x * dt;
+  pos.z += r.velocity.z * dt;
+
+  // never inside a pillar or outside the arena
+  for (const p of world.pillars) {
+    const dx = pos.x - p.x;
+    const dz = pos.z - p.z;
+    const d = Math.hypot(dx, dz);
+    const min = p.radius + ROBOT_RADIUS * 0.5;
+    if (d < min && d > 0.001) {
+      pos.x = p.x + (dx / d) * min;
+      pos.z = p.z + (dz / d) * min;
+    }
+  }
+  pos.x = clampArena(pos.x, 0.5);
+  pos.z = clampArena(pos.z, 0.5);
 }
 
-const ROBOT_RADIUS = 0.7;
-const _toPlayer = new THREE.Vector3();
+function turnToward(r, dt) {
+  const target = Math.atan2(player.pos.x - r.group.position.x, player.pos.z - r.group.position.z);
+  const diff = wrapAngle(target - r.group.rotation.y);
+  const step = Math.min(Math.abs(diff), TURN_RATE * dt);
+  r.group.rotation.y = wrapAngle(r.group.rotation.y + Math.sign(diff) * step);
+}
 
 /**
- * Moves and animates robots. Calls onReachPlayer(robot) when one gets close enough;
- * the callback is responsible for removing it.
+ * Updates every robot. Calls onReachPlayer(robot) when one gets close enough
+ * (before it starts celebrating).
  */
 export function updateRobots(dt, onReachPlayer) {
+  _aim.set(player.pos.x, player.pos.y, player.pos.z);
+
   for (let i = robots.length - 1; i >= 0; i--) {
     const r = robots[i];
+    if (!robots.includes(r)) continue; // removed by a callback this frame
+    r.stateT += dt;
+    r.kick = Math.max(0, r.kick - dt / HIT_TIME);
     const pos = r.group.position;
-    _toPlayer.set(player.pos.x - pos.x, 0, player.pos.z - pos.z);
-    const dist = _toPlayer.length();
+    const dist = Math.max(0.001, Math.hypot(player.pos.x - pos.x, player.pos.z - pos.z));
+    let mode = 'move';
+    let modeT = 0;
 
-    if (dist <= 2.3) {
-      onReachPlayer(r);
-      continue;
-    }
-
-    _toPlayer.normalize();
-    const tx = _toPlayer.x;
-    const tz = _toPlayer.z;
-    let dirX = tx;
-    let dirZ = tz;
-
-    // Steer around pillars: if a pillar is ahead and close, push sideways along the
-    // perpendicular (-tz, tx), away from the side the pillar is on.
-    for (const p of world.pillars) {
-      const px = p.x - pos.x;
-      const pz = p.z - pos.z;
-      const ahead = px * tx + pz * tz;
-      if (ahead <= 0 || ahead > 4 || ahead > dist) continue;
-      const side = px * -tz + pz * tx; // signed lateral offset of the pillar
-      const clearance = p.radius + ROBOT_RADIUS;
-      if (Math.abs(side) < clearance) {
-        const push = (1 - Math.abs(side) / clearance) * 1.6;
-        const sgn = side >= 0 ? -1 : 1;
-        dirX += -tz * sgn * push;
-        dirZ += tx * sgn * push;
+    switch (r.state) {
+      case 'spawn': {
+        modeT = Math.min(1, r.stateT / SPAWN_TIME);
+        mode = 'spawn';
+        pos.y = 2.2 * (1 - modeT) ** 2;
+        if (modeT >= 1) {
+          pos.y = 0;
+          r.animator.plant(r.group);
+          setState(r, 'approach');
+          setTargetable(r, true);
+        }
+        break;
+      }
+      case 'approach':
+      case 'strafe':
+      case 'hit': {
+        if (dist <= REACH_DISTANCE) {
+          onReachPlayer(r);
+          if (robots.includes(r) && isActive(r)) celebrateRobot(r);
+          r.velocity.set(0, 0, 0);
+          break;
+        }
+        if (r.state === 'hit' && r.stateT >= HIT_TIME) setState(r, 'approach');
+        r.decisionT -= dt;
+        if (r.decisionT <= 0) {
+          r.decisionT = 1.5 + Math.random() * 1.5;
+          if (r.state === 'approach' && dist < 10 && dist > 4 && Math.random() < r.strafeChance) {
+            setState(r, 'strafe');
+            r.strafeDir = Math.random() < 0.5 ? -1 : 1;
+          }
+        }
+        if (r.state === 'strafe' && r.stateT > 1.5) setState(r, 'approach');
+        move(r, dt, dist);
+        turnToward(r, dt);
+        break;
+      }
+      case 'down': {
+        mode = 'down';
+        modeT = Math.min(1, r.stateT / DOWN_TIME);
+        r.velocity.multiplyScalar(Math.max(0, 1 - dt * 8));
+        r.model.visorMat.opacity = Math.max(0.05, 1 - modeT * 1.5);
+        if (modeT >= 1) {
+          spawnExplosion(pos.clone(), r.accentColor);
+          removeRobot(r);
+          continue;
+        }
+        break;
+      }
+      case 'celebrate': {
+        mode = 'celebrate';
+        modeT = Math.min(1, r.stateT / CELEBRATE_TIME);
+        if (modeT >= 1) {
+          spawnColumn(pos, r.accentColor);
+          removeRobot(r);
+          continue;
+        }
+        break;
       }
     }
-    const len = Math.hypot(dirX, dirZ) || 1;
-    dirX /= len;
-    dirZ /= len;
 
-    pos.x += dirX * r.speed * dt;
-    pos.z += dirZ * r.speed * dt;
-
-    // Keep robots apart from each other
-    for (const other of robots) {
-      if (other === r) continue;
-      const sepX = pos.x - other.group.position.x;
-      const sepZ = pos.z - other.group.position.z;
-      const sepDist = Math.hypot(sepX, sepZ);
-      if (sepDist < 2.6 && sepDist > 0.01) {
-        pos.x += (sepX / sepDist) * dt * 2.2;
-        pos.z += (sepZ / sepDist) * dt * 2.2;
-      }
-    }
-
-    // Hard collision with pillars (never inside one)
-    for (const p of world.pillars) {
-      const dx = pos.x - p.x;
-      const dz = pos.z - p.z;
-      const d = Math.hypot(dx, dz);
-      const min = p.radius + ROBOT_RADIUS * 0.5;
-      if (d < min && d > 0.001) {
-        pos.x = p.x + (dx / d) * min;
-        pos.z = p.z + (dz / d) * min;
-      }
-    }
-    pos.x = clampArena(pos.x, 0.5);
-    pos.z = clampArena(pos.z, 0.5);
-
-    // Face the player
-    r.group.rotation.y = Math.atan2(player.pos.x - pos.x, player.pos.z - pos.z);
-
-    // Walk cycle
-    r.walkPhase += dt * r.speed * 2.8;
-    const swing = Math.sin(r.walkPhase) * 0.45;
-    r.leftLeg.rotation.x = swing;
-    r.rightLeg.rotation.x = -swing;
-    r.leftArm.rotation.x = -swing * 0.7;
-    r.rightArm.rotation.x = swing * 0.7;
-    pos.y = Math.abs(Math.sin(r.walkPhase)) * 0.08;
-
-    // Wrong-answer shake
-    if (r.hitShake > 0) {
-      r.hitShake = Math.max(0, r.hitShake - dt);
-      r.group.rotation.z = Math.sin(r.hitShake * 45) * 0.14;
-    } else {
-      r.group.rotation.z = 0;
-    }
+    r.animator.update(dt, { velocity: r.velocity, aimAt: _aim, mode, modeT, kick: r.kick });
   }
 }

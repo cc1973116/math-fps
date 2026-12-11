@@ -10,7 +10,7 @@ const _p = new THREE.Vector3();
 
 /** Points the camera at the answer panel of robot `r` that shows `value`. */
 function aimAt(r, value) {
-  const panel = r.panels.find((m) => m.userData.value === value);
+  const panel = r.model.carriers.find((c) => c.value === value).hitbox;
   r.group.updateMatrixWorld(true);
   panel.getWorldPosition(_p);
   const cam = world.camera.position;
@@ -24,6 +24,7 @@ function aimAt(r, value) {
 export function installDevHooks() {
   window.__mathfps = {
     STATE,
+    player,
     robots,
     fxCount,
     camPos: () => world.camera.position.toArray(),
@@ -32,7 +33,7 @@ export function installDevHooks() {
     textures: () => world.renderer.info.memory.textures,
     /** Aim at the first robot's correct (or a wrong) answer and fire on the next frame. */
     shoot(correct = true) {
-      const r = robots[0];
+      const r = robots.find((x) => x.targetable);
       if (!r) return false;
       const value = correct ? r.problem.answer : r.problem.options.find((o) => o !== r.problem.answer);
       aimAt(r, value);

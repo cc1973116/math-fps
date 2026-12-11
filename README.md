@@ -9,7 +9,7 @@
 |---|---|---|
 | P0 移植地基 | 拆成模組化 Vite 專案、Three.js 升級到 r187、修正 4 個既有問題 | ✅ |
 | P1 排行榜 | Supabase 資料庫、暱稱審核、班級代碼、種子＋重播防作弊、本週/總榜/班級榜 | ✅（需部署 Supabase，見下方） |
-| P2 擬真機器人 | CC0 人形模型、步伐貼地 IK、盾牌＋雙肩答案 | 尚未開始 |
+| P2 擬真機器人 | 人形機甲骨架、步伐貼地 IK、盾牌＋雙肩答案 | 已完成（目前用程式建模，可換成 CC0 模型） |
 | P3 教學功能 | 常見錯誤型選項、老師後台 | 尚未開始 |
 
 完整規劃見 [docs/PROPOSAL.md](docs/PROPOSAL.md)；原始單檔版本保留在 [docs/original-single-file.html](docs/original-single-file.html)。

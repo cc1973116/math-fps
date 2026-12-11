@@ -1,5 +1,5 @@
 import { STATE, MODE_LABELS, $ } from '../core/state.js';
-import { robots } from '../entities/robots.js';
+import { activeRobotCount } from '../entities/robots.js';
 
 export function initHPBar() {
   const container = $('hp-bar-container');
@@ -16,7 +16,7 @@ export function updateHUD() {
   if (!run) return;
   $('score-text').textContent = run.score;
   $('wave-text').textContent = `WAVE ${STATE.wave}`;
-  $('robots-left').textContent = robots.length + STATE.robotsToSpawn;
+  $('robots-left').textContent = activeRobotCount() + STATE.robotsToSpawn;
   $('combo-text').textContent = `COMBO x${run.combo}`;
   $('mode-badge').textContent = MODE_LABELS[STATE.mode];
   $('hp-text').textContent = `${Math.ceil(run.hp)}%`;

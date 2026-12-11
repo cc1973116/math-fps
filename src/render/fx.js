@@ -8,11 +8,13 @@ const GEO = {
   cube: new THREE.BoxGeometry(1, 1, 1),
   ring: new THREE.RingGeometry(0.3, 0.52, 28),
   beam: new THREE.CylinderGeometry(0.018, 0.018, 1, 6).rotateX(Math.PI / 2), // unit length along Z
+  column: new THREE.CylinderGeometry(0.7, 0.7, 1, 20, 1, true).translate(0, 0.5, 0), // unit height, base at y=0
 };
 
 const particles = [];
 const shockwaves = [];
 const beams = [];
+const columns = [];
 
 function add(list, mesh, extra) {
   world.scene.add(mesh);
@@ -68,6 +70,25 @@ export function spawnLaserBeam(targetPoint, colorHex = 0x00ffff) {
   add(beams, beam, { life: 0.09, maxLife: 0.09 });
 }
 
+/** Teleport beam: a glowing column at a robot's feet (spawn / leave). */
+export function spawnColumn(position, colorHex) {
+  const mat = fadeMaterial(colorHex, 0.55);
+  mat.side = THREE.DoubleSide;
+  mat.blending = THREE.AdditiveBlending;
+  mat.depthWrite = false;
+  const col = new THREE.Mesh(GEO.column, mat);
+  col.position.set(position.x, 0, position.z);
+  col.scale.set(1, 6, 1);
+  add(columns, col, { life: 0.9, maxLife: 0.9 });
+
+  const ringMat = fadeMaterial(colorHex, 0.9);
+  ringMat.side = THREE.DoubleSide;
+  const ring = new THREE.Mesh(GEO.ring, ringMat);
+  ring.position.set(position.x, 0.05, position.z);
+  ring.rotation.x = -Math.PI / 2;
+  add(shockwaves, ring, { life: 0.5, maxLife: 0.5 });
+}
+
 function tick(list, dt, step) {
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
@@ -97,11 +118,16 @@ export function updateFX(dt) {
   tick(beams, dt, (b) => {
     b.mesh.material.opacity = b.life / b.maxLife;
   });
+  tick(columns, dt, (c) => {
+    const k = c.life / c.maxLife;
+    c.mesh.material.opacity = 0.55 * k;
+    c.mesh.scale.x = c.mesh.scale.z = 0.4 + 0.6 * k;
+  });
   if (world.ambientMotes) world.ambientMotes.rotation.y += dt * 0.04;
 }
 
 export function clearFX() {
-  for (const list of [particles, shockwaves, beams]) {
+  for (const list of [particles, shockwaves, beams, columns]) {
     list.forEach(release);
     list.length = 0;
   }
@@ -109,5 +135,5 @@ export function clearFX() {
 
 /** For tests / debugging: number of live effect meshes. */
 export function fxCount() {
-  return particles.length + shockwaves.length + beams.length;
+  return particles.length + shockwaves.length + beams.length + columns.length;
 }
