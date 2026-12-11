@@ -77,9 +77,12 @@ Supabase 後台 → Edge Functions → Secrets，新增：
 | `ALLOWED_ORIGINS` | `https://<你的 GitHub 帳號>.github.io` |
 
 ### 4. 部署
-1. Actions → **Deploy Supabase** → Run workflow（建立資料表、匯入暱稱詞庫、部署 API）。
-2. Settings → Pages → Source 選 **GitHub Actions**。
-3. push 到 `main`，**Deploy to GitHub Pages** 會自動建置並發布到 `https://<帳號>.github.io/math-fps/`。
+1. Settings → Pages → Source 選 **GitHub Actions**。
+2. 把程式碼合併（或 push）到 `main`。**Deploy to GitHub Pages** 會自動建置並發布到 `https://<帳號>.github.io/math-fps/`。
+   GitHub 只會在 Actions 頁面列出 `main` 上的 workflow，所以下一步的 **Deploy Supabase** 要在這一步之後才看得到。
+3. Actions → 左側選 **Deploy Supabase** → **Run workflow**（建立資料表、匯入暱稱詞庫、部署 API）。
+
+在第 3 步完成之前，網站可以先用訪客模式遊玩；Supabase 部署完成後排行榜就會啟用，不需要重新部署網站。
 
 **Keep Supabase awake** 每天會呼叫一次 API，避免免費專案因 7 天無活動而被暫停。
 
