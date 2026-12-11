@@ -69,12 +69,12 @@ function personalDataReason(nfkc) {
  * @returns {{ok: true, nickname: string} | {ok: false, reason: string}}
  * `reason` is for logs only — never show it to the player.
  */
-export function checkNickname(input, compiled) {
+export function checkNickname(input, compiled, { max = NICKNAME_MAX } = {}) {
   if (typeof input !== 'string') return { ok: false, reason: 'not_string' };
   const nickname = input.normalize('NFKC').replace(/[​-‍﻿]/g, '').trim().replace(/\s+/g, ' ');
   const len = [...nickname].length;
   if (len < NICKNAME_MIN) return { ok: false, reason: 'empty' };
-  if (len > NICKNAME_MAX) return { ok: false, reason: 'too_long' };
+  if (len > max) return { ok: false, reason: 'too_long' };
   if (/[<>]/.test(nickname)) return { ok: false, reason: 'markup' };
 
   const pd = personalDataReason(nickname.toLowerCase());

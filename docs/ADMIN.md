@@ -4,17 +4,35 @@
 
 ## 班級代碼
 
-建立班級（代碼自動產生 6 碼，不含 0/O、1/I/L 等易混淆字元）：
+老師可以在**老師專區**（`https://<帳號>.github.io/math-fps/teacher.html`）自己建立班級，拿到班級代碼與管理碼，不需要管理員處理。
+
+想限制只有你認識的老師能建班：在 Supabase 後台 → Edge Functions → Secrets 新增 `TEACHER_INVITE_CODE`（任意文字，例如 `Spring2027`），再把邀請碼告訴老師。不分大小寫。拿掉這個 Secret 就恢復成任何人都能建班。
+
+管理員也可以手動建立（代碼自動產生 6 碼，不含 0/O、1/I/L 等易混淆字元）：
 
 ```sql
 select create_class('三年二班', '2027-01-31');
 -- 回傳例如 K7M3QX，交給老師
 ```
 
-查看所有班級：
+手動建立的班級沒有管理碼。要讓老師用老師專區看報表，或老師忘記管理碼時，產生一組新的管理碼（舊的立刻失效）：
 
 ```sql
-select code, label, is_active, expires_at from classes order by created_at desc;
+select reset_teacher_key('K7M3QX');
+-- 回傳例如 H9C49-FSV28，只會顯示這一次，請交給老師
+```
+
+查看所有班級（`created_via` 為 `teacher` 表示老師自己建立的）：
+
+```sql
+select code, label, is_active, expires_at, created_via from classes order by created_at desc;
+```
+
+老師建立了不當的班級名稱時，可以改名或停用：
+
+```sql
+update classes set label = '四年一班' where code = 'K7M3QX';
+update classes set is_active = false where code = 'K7M3QX';
 ```
 
 停用或延長班級：

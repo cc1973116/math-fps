@@ -19,6 +19,7 @@ const MSG = {
   classBad: '找不到這個班級代碼（或已過期），請向老師確認；不參加班級排行可以留空',
   classFormat: '班級代碼是 6 碼英文和數字',
   rateLimited: '操作太頻繁了，請稍等一下再試',
+  outdated: '遊戲已經更新了！請重新整理頁面（按 F5 或下拉重新載入）再開始',
 };
 
 const ui = {
@@ -230,6 +231,8 @@ export async function requestStart() {
     } else if (err instanceof ApiError && err.status === 422 && err.code === 'class') {
       ui.cls = 'bad';
       setField('class', 'bad', MSG.classBad, 'text-rose-300');
+    } else if (err instanceof ApiError && err.status === 409 && err.code === 'outdated') {
+      setField('nickname', ui.nick, MSG.outdated, 'text-amber-300');
     } else if (err instanceof ApiError && err.status === 429) {
       setField('nickname', ui.nick, MSG.rateLimited, 'text-amber-300');
     } else {

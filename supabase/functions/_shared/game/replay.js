@@ -1,5 +1,5 @@
 import { RULES, robotsInWave, waveOf, MODES } from './rules.js';
-import { problemFor } from './problems.js';
+import { problemFor, LEVEL_MIN, LEVEL_MAX } from './problems.js';
 
 /**
  * Run state. The browser drives its score/HP/combo through applyEvent(), and the
@@ -27,13 +27,35 @@ export function createRun(seed, mode) {
     lastHitT: -Infinity,
     over: false,
     problems: new Map(),
+    /** Adaptive difficulty: offset used for the current wave's problems. */
+    level: 0,
+    /** Answers in the current wave, for the next level decision. */
+    waveStats: { correct: 0, wrong: 0, missed: 0 },
+    /** Teaching stats per operation and per mistake type (stored with the score). */
+    stats: {
+      ops: { '+': { c: 0, w: 0, m: 0 }, '-': { c: 0, w: 0, m: 0 }, '×': { c: 0, w: 0, m: 0 } },
+      mistakes: {},
+    },
   };
+}
+
+/**
+ * Next wave's level from how the player did in the wave just cleared.
+ * Deterministic, so the server's replay reaches the same problems as the browser.
+ */
+export function nextLevel(level, { correct, wrong, missed }) {
+  const total = correct + wrong + missed;
+  if (total === 0) return level;
+  const rate = correct / total;
+  if (rate >= 0.9 && missed === 0) return Math.min(LEVEL_MAX, level + 1);
+  if (rate < 0.6) return Math.max(LEVEL_MIN, level - 1);
+  return level;
 }
 
 export function getProblem(run, k) {
   let p = run.problems.get(k);
   if (!p) {
-    p = problemFor(run.seed, k, run.mode);
+    p = problemFor(run.seed, k, run.mode, waveOf(k), run.level);
     run.problems.set(k, p);
   }
   return p;
@@ -43,7 +65,8 @@ const fail = (reason) => ({ ok: false, reason });
 
 /**
  * Applies one event. Mutates `run` only when the event is valid.
- * @returns {{ok: true, kind: 'correct'|'wrong'|'collide', gained: number, waveCleared: boolean, gameOver: boolean}
+ * @returns {{ok: true, kind: 'correct'|'wrong'|'collide', gained: number, mistake: string|null,
+ *            waveCleared: boolean, levelChange: number, gameOver: boolean}
  *          | {ok: false, reason: string}}
  */
 export function applyEvent(run, ev) {
@@ -60,9 +83,13 @@ export function applyEvent(run, ev) {
   const isCollide = ev.c === 1;
   let kind;
   let gained = 0;
+  let mistake = null;
+  let levelChange = 0;
 
   if (isCollide) {
     kind = 'collide';
+    run.stats.ops[getProblem(run, k).op].m++;
+    run.waveStats.missed++;
     run.hp = Math.max(0, run.hp - RULES.COLLIDE_DAMAGE);
     run.combo = 1;
   } else {
@@ -77,10 +104,17 @@ export function applyEvent(run, ev) {
       gained = RULES.POINTS_PER_CORRECT * run.combo;
       run.score += gained;
       run.solved++;
+      run.stats.ops[problem.op].c++;
+      run.waveStats.correct++;
       run.combo = Math.min(run.combo + 1, RULES.MAX_COMBO);
     } else {
       kind = 'wrong';
       run.wrong++;
+      run.stats.ops[problem.op].w++;
+      run.waveStats.wrong++;
+      const tag = problem.mistakes[ev.v] ?? 'near';
+      run.stats.mistakes[tag] = (run.stats.mistakes[tag] ?? 0) + 1;
+      mistake = tag;
       run.combo = 1;
       run.hp = Math.max(0, run.hp - RULES.WRONG_DAMAGE);
     }
@@ -99,10 +133,14 @@ export function applyEvent(run, ev) {
       run.waveResolved = 0;
       run.waveClearedAt = t;
       waveCleared = true;
+      const lv = nextLevel(run.level, run.waveStats);
+      levelChange = lv - run.level;
+      run.level = lv;
+      run.waveStats = { correct: 0, wrong: 0, missed: 0 };
     }
   }
 
-  return { ok: true, kind, gained, waveCleared, gameOver: run.over };
+  return { ok: true, kind, gained, mistake, waveCleared, levelChange, gameOver: run.over };
 }
 
 /**
@@ -132,6 +170,7 @@ export function verifyRun({ seed, mode, events, elapsedMs }) {
       solved: run.solved,
       wrong: run.wrong,
       durationMs: Math.round(run.lastT),
+      stats: { ...run.stats, level: run.level },
     },
   };
 }

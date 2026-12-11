@@ -11,7 +11,8 @@
 
 import { checkNickname, compileLists } from './nickname.js';
 import { verifyRun } from './game/replay.js';
-import { MODES, RULES } from './game/rules.js';
+import { MODES, RULES, RULES_VERSION } from './game/rules.js';
+import { generateTeacherKey, normalizeTeacherKey, hashTeacherKey, sameHash, buildClassReport } from './teacher.js';
 
 const CLASS_RE = /^[A-HJKMNP-Z2-9]{6}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,10 +25,20 @@ const LIMITS = {
   'start-session': [10, 60],
   'submit-score': [10, 60],
   leaderboard: [60, 60],
+  'teacher-config': [30, 60],
+  'teacher-create-class': [10, 3600], // a school often shares one IP
+  'teacher-report': [120, 3600],
+  'teacher-update-class': [20, 3600],
 };
 
+/** Class label: same word filter as nicknames, up to 20 characters. */
+const CLASS_LABEL_MAX = 20;
+const CLASS_MONTHS = [3, 6, 12];
+const REPORT_RANGES = { week: 7, month: 30, all: null };
+const MAX_REPORT_ROWS = 5000;
+
 /**
- * @typedef {{score: number, wave: number, solved: number, wrong: number, durationMs: number}} RunResult
+ * @typedef {{score: number, wave: number, solved: number, wrong: number, durationMs: number, stats?: unknown}} RunResult
  */
 
 /**
@@ -41,12 +52,18 @@ const LIMITS = {
  * @property {(scope: string, mode: string | null, cls: string | null, limit: number) => Promise<Record<string, unknown>[]>} leaderboard
  * @property {(score: number, nickname: string, scope: string, cls: string | null) => Promise<number>} rankOf
  * @property {() => Promise<void>} ping
+ * @property {(label: string, expiresAt: string, keyHash: string, ipHash: string) => Promise<string>} createClass
+ * @property {(code: string) => Promise<{code: string, label: string, is_active: boolean, expires_at: string, teacher_key_hash: string | null} | null>} classForTeacher
+ * @property {(code: string, since: string | null, limit: number) => Promise<Record<string, any>[]>} classScores
+ * @property {(code: string, patch: {is_active?: boolean, expires_at?: string}) => Promise<void>} updateClass
  */
 
 /**
  * @param {{ db: Db, toSimplified: (s: string) => string, randomSeed: () => number,
  *           hashIp: (ip: string) => Promise<string>, now?: () => number,
- *           allowedOrigins?: string[], log?: (...a: unknown[]) => void }} deps
+ *           allowedOrigins?: string[], log?: (...a: unknown[]) => void,
+ *           teacherInviteCode?: string }} deps
+ * teacherInviteCode: when set, creating a class needs this code (the admin gives it to teachers).
  */
 export function createHandler(deps) {
   const now = deps.now ?? (() => Date.now());
@@ -109,6 +126,28 @@ export function createHandler(deps) {
     return res;
   }
 
+  const inviteCode = (deps.teacherInviteCode ?? '').trim();
+  const sameInvite = (v) =>
+    typeof v === 'string' && v.normalize('NFKC').trim().toUpperCase() === inviteCode.normalize('NFKC').toUpperCase();
+
+  /** The class, if `key` is its admin key. Wrong code and wrong key look the same. */
+  async function teacherClass(body) {
+    const code = normalizeClass(body.code);
+    const key = normalizeTeacherKey(body.key);
+    if (!CLASS_RE.test(code) || !key) throw new HttpError(403, 'key');
+    const cls = await deps.db.classForTeacher(code);
+    const hash = await hashTeacherKey(key);
+    if (!cls || !cls.teacher_key_hash || !sameHash(cls.teacher_key_hash, hash)) throw new HttpError(403, 'key');
+    return cls;
+  }
+
+  const classInfo = (cls) => ({
+    code: cls.code,
+    label: cls.label,
+    isActive: cls.is_active,
+    expiresAt: new Date(cls.expires_at).toISOString(),
+  });
+
   async function classOk(code) {
     if (typeof code !== 'string' || !CLASS_RE.test(code)) return null;
     return deps.db.activeClass(code);
@@ -129,6 +168,8 @@ export function createHandler(deps) {
 
     async 'start-session'(req, ipHash) {
       const body = await readJson(req);
+      // A page cached from before a rules change would play different problems.
+      if (body.rules !== RULES_VERSION) return json(req, 409, { error: 'outdated' });
       const mode = MODES.includes(body.mode) ? body.mode : null;
       if (!mode) return json(req, 400, { error: 'mode' });
 
@@ -202,13 +243,66 @@ export function createHandler(deps) {
       return json(req, 200, { rows: rows.map(publicRow) });
     },
 
+    async 'teacher-config'(req) {
+      return json(req, 200, { inviteRequired: inviteCode !== '', months: CLASS_MONTHS, labelMax: CLASS_LABEL_MAX });
+    },
+
+    async 'teacher-create-class'(req, ipHash) {
+      const body = await readJson(req);
+      if (inviteCode && !sameInvite(body.invite)) return json(req, 403, { error: 'invite' });
+      const label = checkNickname(body.label, await compiledWords(), { max: CLASS_LABEL_MAX });
+      if (!label.ok) {
+        log('class label rejected', label.reason);
+        return json(req, 422, { error: 'label' });
+      }
+      const months = CLASS_MONTHS.includes(body.months) ? body.months : 6;
+      const expires = new Date(now());
+      expires.setUTCMonth(expires.getUTCMonth() + months);
+
+      const key = generateTeacherKey();
+      const hash = await hashTeacherKey(normalizeTeacherKey(key));
+      const code = await deps.db.createClass(label.nickname, expires.toISOString(), hash, ipHash);
+      return json(req, 200, { code, key, label: label.nickname, expiresAt: expires.toISOString() });
+    },
+
+    async 'teacher-report'(req) {
+      const body = await readJson(req);
+      const cls = await teacherClass(body);
+      const range = body.range in REPORT_RANGES ? body.range : 'month';
+      const days = REPORT_RANGES[range];
+      const since = days == null ? null : new Date(now() - days * 86400000).toISOString();
+      const rows = await deps.db.classScores(cls.code, since, MAX_REPORT_ROWS);
+      return json(req, 200, {
+        class: classInfo(cls),
+        range,
+        truncated: rows.length >= MAX_REPORT_ROWS,
+        report: buildClassReport(rows),
+      });
+    },
+
+    async 'teacher-update-class'(req) {
+      const body = await readJson(req);
+      const cls = await teacherClass(body);
+      /** @type {{is_active?: boolean, expires_at?: string}} */
+      const patch = {};
+      if (body.action === 'deactivate') patch.is_active = false;
+      else if (body.action === 'activate') patch.is_active = true;
+      else if (body.action === 'extend') {
+        const from = new Date(Math.max(now(), new Date(cls.expires_at).getTime()));
+        from.setUTCMonth(from.getUTCMonth() + 6);
+        patch.expires_at = from.toISOString();
+      } else return json(req, 400, { error: 'action' });
+      await deps.db.updateClass(cls.code, patch);
+      return json(req, 200, { class: classInfo({ ...cls, ...patch }) });
+    },
+
     async health(req) {
       await deps.db.ping();
       return json(req, 200, { ok: true });
     },
   };
 
-  const GET_ROUTES = new Set(['leaderboard', 'health']);
+  const GET_ROUTES = new Set(['leaderboard', 'health', 'teacher-config']);
 
   return async function handle(req) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(req) });

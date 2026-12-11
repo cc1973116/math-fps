@@ -39,6 +39,18 @@ export function showFeedback(text, colorClass = 'text-cyan-300') {
   setTimeout(() => el.remove(), 1200);
 }
 
+/** A short teaching hint under the feedback line (replaces any hint still showing). */
+export function showHint(text) {
+  const box = $('feedback-container');
+  box.querySelectorAll('.hint-pop').forEach((n) => n.remove());
+  const el = document.createElement('div');
+  el.className =
+    'hint-pop absolute left-1/2 top-12 w-max max-w-[90vw] px-3 py-1 rounded-lg bg-amber-950/85 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-bold text-center';
+  el.textContent = `💡 ${text}`;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
 export function flashScreen(rgbaColor) {
   const flash = $('screen-flash');
   flash.style.background = `radial-gradient(circle, transparent 40%, ${rgbaColor} 100%)`;

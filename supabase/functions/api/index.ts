@@ -1,6 +1,7 @@
 // Supabase Edge Function `api` — wires the shared handler to Supabase (Postgres) and Deno.
 // Deploy:  supabase functions deploy api --no-verify-jwt
 // Secrets: supabase secrets set IP_HASH_SALT=<random string> ALLOWED_ORIGINS=https://<user>.github.io
+//          TEACHER_INVITE_CODE=<optional; when set, teachers need it to create a class>
 // (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.)
 
 import { createClient } from '@supabase/supabase-js';
@@ -73,7 +74,7 @@ const db = {
     id: string,
     accepted: boolean,
     reason: string | null,
-    r: { score: number; wave: number; solved: number; wrong: number; durationMs: number } | null,
+    r: { score: number; wave: number; solved: number; wrong: number; durationMs: number; stats?: unknown } | null,
   ) {
     return must(
       await supabase.rpc('finalize_session', {
@@ -85,6 +86,7 @@ const db = {
         p_solved: r?.solved ?? null,
         p_wrong: r?.wrong ?? null,
         p_duration_ms: r?.durationMs ?? null,
+        p_stats: r?.stats ?? null,
       }),
     ) as string;
   },
@@ -98,6 +100,40 @@ const db = {
       await supabase.rpc('rank_of', { p_score: score, p_nickname: nickname, p_scope: scope, p_class: cls }),
     ) as number;
   },
+  async createClass(label: string, expiresAt: string, keyHash: string, ipHash: string) {
+    return must(
+      await supabase.rpc('create_class', {
+        p_label: label,
+        p_expires_at: expiresAt,
+        p_teacher_key_hash: keyHash,
+        p_creator_ip_hash: ipHash,
+      }),
+    ) as string;
+  },
+  async classForTeacher(code: string) {
+    const rows = must(
+      await supabase
+        .from('classes')
+        .select('code, label, is_active, expires_at, teacher_key_hash')
+        .eq('code', code)
+        .limit(1),
+    ) as { code: string; label: string; is_active: boolean; expires_at: string; teacher_key_hash: string | null }[];
+    return rows[0] ?? null;
+  },
+  async classScores(code: string, since: string | null, limit: number) {
+    let q = supabase
+      .from('scores')
+      .select('nickname, score, wave, solved, wrong, mode, stats, created_at')
+      .eq('class_code', code)
+      .eq('is_hidden', false)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (since) q = q.gte('created_at', since);
+    return must(await q) as Record<string, unknown>[];
+  },
+  async updateClass(code: string, patch: { is_active?: boolean; expires_at?: string }) {
+    must(await supabase.from('classes').update(patch).eq('code', code));
+  },
   async ping() {
     must(await supabase.from('classes').select('code', { head: true, count: 'exact' }).limit(1));
   },
@@ -109,6 +145,7 @@ const handle = createHandler({
   randomSeed,
   hashIp,
   allowedOrigins,
+  teacherInviteCode: Deno.env.get('TEACHER_INVITE_CODE') ?? '',
   log: (...a: unknown[]) => console.log(...a),
 });
 

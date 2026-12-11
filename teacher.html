@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>MATH FPS 老師專區</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/teacher/teacher.css">
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <header class="bg-slate-900 text-white print:hidden">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center gap-3">
+      <div class="font-brand text-cyan-300 text-lg tracking-wider">MATH FPS</div>
+      <div class="font-bold">老師專區</div>
+      <a id="link-game" href="./" class="ml-auto text-sm text-cyan-200 hover:text-white underline underline-offset-4">回到遊戲</a>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-6 space-y-6">
+    <!-- Server unavailable -->
+    <div id="offline" class="hidden rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 text-sm">
+      目前無法連線到伺服器，請稍後再試。<span id="offline-reason" class="text-amber-700"></span>
+    </div>
+
+    <!-- Tabs -->
+    <nav id="tabs" class="flex gap-2 print:hidden" role="tablist">
+      <button class="tab" data-tab="view" role="tab">查看班級</button>
+      <button class="tab" data-tab="create" role="tab">建立新班級</button>
+    </nav>
+
+    <!-- ============ View: sign in ============ -->
+    <section id="panel-login" class="card max-w-lg" data-panel="view">
+      <h1 class="text-xl font-black mb-1">查看班級學習狀況</h1>
+      <p class="text-sm text-slate-500 mb-4">輸入建立班級時拿到的「班級代碼」與「管理碼」。</p>
+      <form id="login-form" class="space-y-3">
+        <label class="block">
+          <span class="label">班級代碼（6 碼）</span>
+          <input id="login-code" class="input uppercase tracking-[0.3em] font-mono" maxlength="6" autocomplete="off" required placeholder="K7M3QX">
+        </label>
+        <label class="block">
+          <span class="label">管理碼</span>
+          <input id="login-key" class="input uppercase tracking-widest font-mono" maxlength="13" autocomplete="off" required placeholder="XXXXX-XXXXX">
+        </label>
+        <label class="flex items-center gap-2 text-sm text-slate-600">
+          <input id="login-remember" type="checkbox" class="size-4">
+          在這台電腦記住（共用電腦請不要勾選）
+        </label>
+        <p id="login-msg" class="text-sm min-h-5"></p>
+        <button id="login-btn" class="btn-primary w-full" type="submit">查看報表</button>
+      </form>
+      <p class="mt-4 text-xs text-slate-500">忘記管理碼了？請聯絡網站管理員重設。管理員手動建立的班級，也需要請管理員產生管理碼。</p>
+    </section>
+
+    <!-- ============ View: report ============ -->
+    <section id="panel-report" class="hidden space-y-6" data-panel="view">
+      <div class="card flex flex-wrap items-start gap-4">
+        <div class="min-w-0">
+          <div class="text-xs text-slate-500">班級</div>
+          <h1 id="r-label" class="text-2xl font-black truncate"></h1>
+          <div class="mt-1 text-sm text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>代碼 <b id="r-code" class="font-mono tracking-widest text-slate-900"></b>
+              <button class="link text-xs ml-1 print:hidden" data-copy="#r-code">複製</button></span>
+            <span id="r-status" class="badge"></span>
+            <span>有效期限 <b id="r-expires"></b></span>
+          </div>
+        </div>
+        <div class="ml-auto flex flex-wrap gap-2 print:hidden">
+          <button id="btn-extend" class="btn">延長 6 個月</button>
+          <button id="btn-toggle-active" class="btn"></button>
+          <button id="btn-csv" class="btn">下載 CSV</button>
+          <button id="btn-print" class="btn">列印</button>
+          <button id="btn-logout" class="btn">登出</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 print:hidden" id="range-tabs">
+        <span class="text-sm text-slate-500 mr-1">期間</span>
+        <button class="chip" data-range="week">近 7 天</button>
+        <button class="chip" data-range="month">近 30 天</button>
+        <button class="chip" data-range="all">全部</button>
+        <span id="r-loading" class="text-sm text-slate-400 hidden">讀取中…</span>
+      </div>
+
+      <div id="r-empty" class="hidden card text-center text-slate-500">
+        這段期間還沒有學生完成遊戲。<br>
+        請學生在遊戲開始畫面的「班級代碼」輸入 <b id="r-empty-code" class="font-mono tracking-widest text-slate-800"></b>，玩到結束後成績就會出現在這裡。
+      </div>
+
+      <div id="r-content" class="space-y-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="stat"><div class="stat-label">參與學生</div><div id="s-players" class="stat-value"></div></div>
+          <div class="stat"><div class="stat-label">完成場次</div><div id="s-runs" class="stat-value"></div></div>
+          <div class="stat"><div class="stat-label">整體答對率</div><div id="s-rate" class="stat-value"></div></div>
+          <div class="stat"><div class="stat-label">答錯／漏答</div><div id="s-wrong" class="stat-value"></div></div>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="card">
+            <h2 class="h2">各題型答對率</h2>
+            <div id="ops" class="space-y-4"></div>
+            <p class="mt-4 text-xs text-slate-500">答對率 = 答對 ÷（答對 + 答錯 + 機器人撞到前沒作答）。</p>
+          </div>
+          <div class="card">
+            <h2 class="h2">常見錯誤</h2>
+            <div id="mistakes" class="space-y-3"></div>
+          </div>
+        </div>
+
+        <div id="attention-card" class="card border-amber-300 bg-amber-50/60">
+          <h2 class="h2">可能需要關心的學生</h2>
+          <p class="text-xs text-slate-500 -mt-2 mb-3">某個題型至少作答 8 題、答對率低於 60%。</p>
+          <ul id="attention" class="space-y-1 text-sm"></ul>
+        </div>
+
+        <div class="card overflow-x-auto">
+          <h2 class="h2">學生明細</h2>
+          <table class="w-full text-sm min-w-[640px]">
+            <thead>
+              <tr class="text-left text-slate-500 border-b border-slate-200">
+                <th class="py-2 pr-3 font-medium">暱稱</th>
+                <th class="py-2 pr-3 font-medium text-right">場次</th>
+                <th class="py-2 pr-3 font-medium text-right">最高分</th>
+                <th class="py-2 pr-3 font-medium text-center">加法</th>
+                <th class="py-2 pr-3 font-medium text-center">減法</th>
+                <th class="py-2 pr-3 font-medium text-center">乘法</th>
+                <th class="py-2 pr-3 font-medium">最常見錯誤</th>
+                <th class="py-2 font-medium">最後遊玩</th>
+              </tr>
+            </thead>
+            <tbody id="students"></tbody>
+          </table>
+          <p id="r-truncated" class="hidden mt-3 text-xs text-amber-700">資料很多，只統計最近 5000 場。</p>
+        </div>
+
+        <p class="text-xs text-slate-500">
+          只統計玩到結束（護盾歸零）的遊戲。學生以暱稱區分，暱稱不同會被當成不同人。2026 年 12 月更新之前的成績沒有題型資料，只計入場次與分數。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============ Create ============ -->
+    <section id="panel-create" class="hidden card max-w-lg" data-panel="create">
+      <h1 class="text-xl font-black mb-1">建立新班級</h1>
+      <p class="text-sm text-slate-500 mb-4">建立後會拿到「班級代碼」（給學生）與「管理碼」（老師自己保管，用來看報表）。</p>
+      <form id="create-form" class="space-y-3">
+        <label class="block">
+          <span class="label">班級名稱（最多 20 字）</span>
+          <input id="create-label" class="input" maxlength="20" required placeholder="例如：三年二班">
+          <span class="text-xs text-slate-500">會顯示在學生的遊戲畫面與班級排行榜。為了保護隱私，請不要寫學校全名或老師姓名。</span>
+        </label>
+        <label class="block">
+          <span class="label">使用期限</span>
+          <select id="create-months" class="input">
+            <option value="3">3 個月</option>
+            <option value="6" selected>6 個月（約一學期）</option>
+            <option value="12">12 個月</option>
+          </select>
+        </label>
+        <label id="create-invite-block" class="hidden block">
+          <span class="label">邀請碼</span>
+          <input id="create-invite" class="input" autocomplete="off" placeholder="向網站管理員索取">
+        </label>
+        <p id="create-msg" class="text-sm min-h-5"></p>
+        <button id="create-btn" class="btn-primary w-full" type="submit">建立班級</button>
+      </form>
+    </section>
+
+    <section id="panel-created" class="hidden card max-w-lg border-emerald-300" data-panel="create">
+      <h1 class="text-xl font-black text-emerald-700 mb-4">✓ 班級建立完成：<span id="c-label"></span></h1>
+      <div class="space-y-4">
+        <div>
+          <div class="label">班級代碼（給學生）</div>
+          <div class="flex items-center gap-3">
+            <div id="c-code" class="font-mono text-3xl font-black tracking-[0.3em]"></div>
+            <button class="btn" data-copy="#c-code">複製</button>
+          </div>
+        </div>
+        <div class="rounded-xl border-2 border-amber-400 bg-amber-50 p-3">
+          <div class="label text-amber-900">管理碼（老師自己保管，不要給學生）</div>
+          <div class="flex items-center gap-3">
+            <div id="c-key" class="font-mono text-2xl font-black tracking-widest"></div>
+            <button class="btn" data-copy="#c-key">複製</button>
+          </div>
+          <p class="mt-2 text-sm text-amber-900 font-bold">⚠ 管理碼只會顯示這一次，伺服器也不會保存原文。請現在抄下來或存到安全的地方。</p>
+        </div>
+        <div>
+          <div class="label">給學生的說明（可直接貼到聯絡簿或班級群組）</div>
+          <textarea id="c-note" class="input h-24 text-sm" readonly></textarea>
+          <button class="btn mt-2" data-copy="#c-note">複製說明</button>
+        </div>
+        <label class="flex items-center gap-2 text-sm">
+          <input id="c-saved" type="checkbox" class="size-4"> 我已經把管理碼存好了
+        </label>
+        <button id="c-go" class="btn-primary w-full" disabled>前往班級報表</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-slate-900 text-white text-sm px-4 py-2 opacity-0 transition pointer-events-none"></div>
+  <script type="module" src="/src/teacher/main.js"></script>
+</body>
+</html>

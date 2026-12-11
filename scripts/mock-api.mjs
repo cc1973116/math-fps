@@ -17,7 +17,9 @@ const excluded = new Set(read('excluded.txt').map((l) => l.split('\t')[0]));
 
 const sessions = new Map();
 const scores = [];
-const classes = new Map([['K7M3QX', '三年二班']]);
+// code -> {label, active, expires_at, teacher_key_hash}
+const classes = new Map([['K7M3QX', { label: '三年二班', active: true, expires_at: '2099-01-01T00:00:00.000Z', teacher_key_hash: null }]]);
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const weekStart = () => {
   const d = new Date(Date.now() + 8 * 3600e3); // Taipei
   const day = (d.getUTCDay() + 6) % 7;
@@ -37,7 +39,10 @@ const db = {
     banned: [...read('ldnoobw-zh.txt'), ...read('ldnoobw-en.txt'), ...read('custom-tw.txt')].filter((w) => !excluded.has(w)),
     allowed: read('allowed.txt'),
   }),
-  activeClass: async (code) => (classes.has(code) ? { label: classes.get(code) } : null),
+  activeClass: async (code) => {
+    const c = classes.get(code);
+    return c && c.active && c.expires_at > new Date().toISOString() ? { label: c.label } : null;
+  },
   createSession: async (row) => {
     const id = crypto.randomUUID();
     sessions.set(id, { ...row, id, status: 'active', started_at: new Date().toISOString() });
@@ -59,6 +64,28 @@ const db = {
   rankOf: async (score, nickname, scope, cls) =>
     1 + bestPerNick(visible(scope, null, cls)).filter((r) => r.nickname !== nickname && r.score > score).length,
   ping: async () => {},
+  createClass: async (label, expiresAt, keyHash) => {
+    let code;
+    do code = Array.from({ length: 6 }, () => CODE_ALPHABET[Math.floor(Math.random() * 31)]).join('');
+    while (classes.has(code));
+    classes.set(code, { label, active: true, expires_at: expiresAt, teacher_key_hash: keyHash });
+    console.log('class created', code, label);
+    return code;
+  },
+  classForTeacher: async (code) => {
+    const c = classes.get(code);
+    return c ? { code, label: c.label, is_active: c.active, expires_at: c.expires_at, teacher_key_hash: c.teacher_key_hash } : null;
+  },
+  classScores: async (code, since, limit) =>
+    scores
+      .filter((r) => r.class_code === code && (!since || r.created_at >= since))
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+      .slice(0, limit),
+  updateClass: async (code, patch) => {
+    const c = classes.get(code);
+    if ('is_active' in patch) c.active = patch.is_active;
+    if ('expires_at' in patch) c.expires_at = patch.expires_at;
+  },
 };
 
 const handle = createHandler({
@@ -66,6 +93,7 @@ const handle = createHandler({
   toSimplified: OpenCC.Converter({ from: 'tw', to: 'cn' }),
   randomSeed,
   hashIp: async (ip) => ip,
+  teacherInviteCode: process.env.TEACHER_INVITE_CODE ?? '',
   log: (...a) => console.log(...a),
 });
 

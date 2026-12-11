@@ -14,6 +14,13 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 800, // three.js is ~550 kB on its own
+    rolldownOptions: {
+      // Two pages: the game and the teacher area.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        teacher: fileURLToPath(new URL('./teacher.html', import.meta.url)),
+      },
+    },
   },
   test: {
     include: ['tests/**/*.test.js'],
