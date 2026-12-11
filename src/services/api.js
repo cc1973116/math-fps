@@ -1,3 +1,5 @@
+import { RULES_VERSION } from '@game/rules.js';
+
 // Thin client for the Supabase Edge Function `api`.
 // VITE_API_BASE is the function URL, e.g. https://<ref>.supabase.co/functions/v1/api
 // When it is not configured (local dev without a backend), the game runs in guest mode.
@@ -53,8 +55,16 @@ export const api = {
   checkNickname: (nickname) => request('check-nickname', { method: 'POST', body: { nickname } }),
   checkClass: (code) => request('check-class', { method: 'POST', body: { code } }),
   startSession: (nickname, classCode, mode) =>
-    request('start-session', { method: 'POST', body: { nickname, classCode, mode } }),
+    request('start-session', { method: 'POST', body: { nickname, classCode, mode, rules: RULES_VERSION } }),
   submitScore: (sessionId, events) => request('submit-score', { method: 'POST', body: { sessionId, events } }),
   leaderboard: ({ scope, mode, classCode, limit = 20 }) =>
     request('leaderboard', { query: { scope, mode, class: classCode, limit } }),
+
+  // Teacher area
+  teacherConfig: () => request('teacher-config'),
+  teacherCreateClass: (label, months, invite) =>
+    request('teacher-create-class', { method: 'POST', body: { label, months, invite } }),
+  teacherReport: (code, key, range) => request('teacher-report', { method: 'POST', body: { code, key, range } }),
+  teacherUpdateClass: (code, key, action) =>
+    request('teacher-update-class', { method: 'POST', body: { code, key, action } }),
 };

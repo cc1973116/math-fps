@@ -115,6 +115,16 @@ html, body {
   animation: floatUpFade 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Teaching hint after a wrong answer: stays readable for longer, below the feedback line. */
+.hint-pop {
+  animation: hintFade 2.6s ease forwards;
+}
+@keyframes hintFade {
+  0% { opacity: 0; transform: translate(-50%, 4px); }
+  10%, 80% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -4px); }
+}
+
 /* Sci-fi Buttons */
 .cyber-btn {
   background: linear-gradient(135deg, rgba(0, 180, 255, 0.2), rgba(0, 90, 180, 0.45));

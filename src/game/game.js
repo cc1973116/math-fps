@@ -7,9 +7,10 @@ import {
   celebrateRobot,
 } from '../entities/robots.js';
 import { sound } from '../audio/SoundEngine.js';
-import { updateHUD, showFeedback, flashScreen, show, hide, updateTouchControlsVisibility } from '../ui/hud.js';
+import { updateHUD, showFeedback, showHint, flashScreen, show, hide, updateTouchControlsVisibility } from '../ui/hud.js';
 import { createRun, applyEvent, getProblem } from '@game/replay.js';
 import { RULES, robotsInWave } from '@game/rules.js';
+import { MISTAKES } from '@game/problems.js';
 
 const raycaster = new THREE.Raycaster();
 const centerNDC = new THREE.Vector2(0, 0);
@@ -132,6 +133,8 @@ function commit(ev) {
   if (res.waveCleared) {
     sound.playWaveClear();
     showFeedback(`WAVE ${STATE.wave} 過關！護盾回復`, 'text-amber-300');
+    if (res.levelChange > 0) showHint('答得真好！下一波題目會難一點 ▲');
+    else if (res.levelChange < 0) showHint('下一波題目簡單一點，慢慢來 ▼');
     STATE.nextWaveTimer = RULES.NEXT_WAVE_DELAY_MS / 1000;
   }
   updateHUD();
@@ -185,6 +188,7 @@ export function fireWeapon() {
     sound.playWrong();
     hitRobot(robot, value);
     showFeedback(`差一點！${value} 不是正確答案`, 'text-rose-400');
+    if (res.mistake) showHint(MISTAKES[res.mistake].hint);
     flashScreen('rgba(255, 30, 66, 0.28)');
   }
   updateHUD();

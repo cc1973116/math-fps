@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { mulberry32, deriveSeed } from '../supabase/functions/_shared/game/rng.js';
 import { waveOf, waveStartIndex, robotsInWave, RULES } from '../supabase/functions/_shared/game/rules.js';
-import { problemFor } from '../supabase/functions/_shared/game/problems.js';
-import { verifyRun, createRun, applyEvent, getProblem } from '../supabase/functions/_shared/game/replay.js';
+import { problemFor, MISTAKES, mistakeCandidates } from '../supabase/functions/_shared/game/problems.js';
+import { verifyRun, createRun, applyEvent, getProblem, nextLevel } from '../supabase/functions/_shared/game/replay.js';
 import { simulate } from './helpers.js';
 
 describe('rng', () => {
@@ -26,18 +26,72 @@ describe('waves', () => {
 });
 
 describe('problems', () => {
-  it('always has 3 distinct positive options including the answer', () => {
+  it('always has 3 distinct options in 1..199 including the answer, at every level', () => {
     for (const mode of ['addsub', 'mul', 'mixed']) {
-      for (let k = 0; k < 300; k++) {
-        const p = problemFor(123456, k, mode);
-        expect(new Set(p.options).size).toBe(3);
-        expect(p.options).toContain(p.answer);
-        expect(p.options.every((o) => o > 0)).toBe(true);
+      for (const level of [-2, -1, 0, 1, 2]) {
+        for (let k = 0; k < 300; k++) {
+          const p = problemFor(123456, k, mode, 1 + (k % 8), level);
+          expect(new Set(p.options).size).toBe(3);
+          expect(p.options).toContain(p.answer);
+          expect(p.options.every((o) => o > 0 && o <= 199)).toBe(true);
+          // every wrong option is tagged with a known mistake
+          for (const o of p.options) {
+            if (o === p.answer) expect(p.mistakes[o]).toBeUndefined();
+            else expect(Object.keys(MISTAKES)).toContain(p.mistakes[o]);
+          }
+        }
       }
     }
   });
   it('is the same on every call', () => {
-    expect(problemFor(9, 5, 'mixed')).toEqual(problemFor(9, 5, 'mixed'));
+    expect(problemFor(9, 5, 'mixed', 2, 1)).toEqual(problemFor(9, 5, 'mixed', 2, 1));
+  });
+  it('uses typical mistakes as wrong answers', () => {
+    const tags = (op, a, b, ans) =>
+      mistakeCandidates(op, a, b, ans).reduce((m, c) => ((m[c.tag] ??= []).push(c.value), m), {});
+    // 27 + 15: forgetting the carry gives 32; reading it as minus gives 12
+    expect(tags('+', 27, 15, 42)).toMatchObject({ carry: [32], op: [12] });
+    // 42 - 17: "smaller from larger" in the ones column gives 35; plus gives 59
+    expect(tags('-', 42, 17, 25)).toMatchObject({ borrow: [35], op: [59] });
+    // 7 x 8: neighbouring facts 7x9, 7x7, 8x8; plus gives 15
+    expect(tags('×', 7, 8, 56)).toMatchObject({ table: [63, 49, 64], op: [15] });
+  });
+  it('makes problems harder at a higher level', () => {
+    const avg = (level) => {
+      let sum = 0;
+      for (let k = 0; k < 400; k++) sum += problemFor(77, k, 'addsub', 2, level).answer;
+      return sum / 400;
+    };
+    expect(avg(2)).toBeGreaterThan(avg(0));
+    expect(avg(0)).toBeGreaterThan(avg(-2));
+  });
+});
+
+describe('adaptive difficulty', () => {
+  it('raises the level after a perfect wave and lowers it after a poor one', () => {
+    expect(nextLevel(0, { correct: 4, wrong: 0, missed: 0 })).toBe(1);
+    expect(nextLevel(2, { correct: 4, wrong: 0, missed: 0 })).toBe(2);
+    expect(nextLevel(0, { correct: 9, wrong: 1, missed: 0 })).toBe(1);
+    expect(nextLevel(0, { correct: 3, wrong: 0, missed: 1 })).toBe(0);
+    expect(nextLevel(0, { correct: 1, wrong: 2, missed: 0 })).toBe(-1);
+    expect(nextLevel(-2, { correct: 0, wrong: 3, missed: 0 })).toBe(-2);
+  });
+  it('replays to the same level and stats as the live run', () => {
+    const { run, events } = simulate(31337, 'mixed', (k) =>
+      k % 5 === 0 ? 'wrong-then-correct' : k > 30 ? 'collide' : 'correct',
+    );
+    const res = verifyRun({ seed: 31337, mode: 'mixed', events, elapsedMs: 3_600_000 });
+    expect(res.ok).toBe(true);
+    expect(res.result.stats.level).toBe(run.level);
+    expect(res.result.stats.ops).toEqual(run.stats.ops);
+    const ops = Object.values(res.result.stats.ops);
+    expect(ops.reduce((n, o) => n + o.c, 0)).toBe(res.result.solved);
+    expect(ops.reduce((n, o) => n + o.w, 0)).toBe(res.result.wrong);
+    expect(Object.values(res.result.stats.mistakes).reduce((n, v) => n + v, 0)).toBe(res.result.wrong);
+  });
+  it('levels up a player who never misses', () => {
+    const { run } = simulate(5, 'addsub', (k, w) => (w < 4 ? 'correct' : 'collide'));
+    expect(run.level).toBe(2);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createHandler, normalizeOrigin } from '../supabase/functions/_shared/handler.js';
+import { RULES_VERSION } from '../supabase/functions/_shared/game/rules.js';
 import { loadLists, toSimplified } from './wordlists.js';
 import { simulate } from './helpers.js';
 
@@ -48,6 +49,33 @@ function fakeDb() {
       return 1 + db.scores.filter((s) => s.nickname !== nickname && s.score > score).length;
     },
     async ping() {},
+    async createClass(label, expiresAt, keyHash, ipHash) {
+      const code = `T${String(db.classes.size).padStart(5, '2')}`.replace(/[01]/g, '2');
+      db.classes.set(code, { label, active: true, expires_at: expiresAt, teacher_key_hash: keyHash, ipHash });
+      return code;
+    },
+    async classForTeacher(code) {
+      const c = db.classes.get(code);
+      if (!c) return null;
+      return {
+        code,
+        label: c.label,
+        is_active: c.active,
+        expires_at: c.expires_at ?? '2099-01-01T00:00:00.000Z',
+        teacher_key_hash: c.teacher_key_hash ?? null,
+      };
+    },
+    async classScores(code, since, limit) {
+      return db.scores
+        .filter((s) => s.class_code === code && (!since || s.created_at >= since))
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+        .slice(0, limit);
+    },
+    async updateClass(code, patch) {
+      const c = db.classes.get(code);
+      if ('is_active' in patch) c.active = patch.is_active;
+      if ('expires_at' in patch) c.expires_at = patch.expires_at;
+    },
     now: Date.now(),
   };
   return db;
@@ -92,17 +120,17 @@ describe('api handler', () => {
   });
 
   it('refuses to start a game with a bad nickname or class', async () => {
-    let res = await post('start-session', { nickname: '幹你娘', mode: 'mixed' });
+    let res = await post('start-session', { nickname: '幹你娘', mode: 'mixed', rules: RULES_VERSION });
     expect(res.status).toBe(422);
     expect((await res.json()).error).toBe('nickname');
-    res = await post('start-session', { nickname: '小明', classCode: 'ZZZZZZ', mode: 'mixed' });
+    res = await post('start-session', { nickname: '小明', classCode: 'ZZZZZZ', mode: 'mixed', rules: RULES_VERSION });
     expect(res.status).toBe(422);
     expect((await res.json()).error).toBe('class');
     expect(db.sessions.size).toBe(0);
   });
 
   it('runs a full game: start → submit → leaderboard', async () => {
-    const start = await (await post('start-session', { nickname: '雷射小隊長', classCode: 'K7M3QX', mode: 'mixed' })).json();
+    const start = await (await post('start-session', { nickname: '雷射小隊長', classCode: 'K7M3QX', mode: 'mixed', rules: RULES_VERSION })).json();
     expect(start.seed).toBe(4242);
     const { run, events } = simulate(start.seed, 'mixed', (k, w) => (w <= 2 ? 'correct' : 'collide'));
     clock += run.lastT + 1000;
@@ -122,7 +150,7 @@ describe('api handler', () => {
   });
 
   it('rejects a tampered run and records the reason', async () => {
-    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub' })).json();
+    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub', rules: RULES_VERSION })).json();
     const { events } = simulate(start.seed, 'addsub', (k, w) => (w <= 2 ? 'correct' : 'collide'));
     clock += 10 * 60 * 1000;
     events[0] = { ...events[0], v: events[0].v + 100 };
@@ -133,7 +161,7 @@ describe('api handler', () => {
   });
 
   it('rejects a run submitted faster than it could be played', async () => {
-    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub' })).json();
+    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub', rules: RULES_VERSION })).json();
     const { events } = simulate(start.seed, 'addsub', (k, w) => (w <= 4 ? 'correct' : 'collide'));
     clock += 2000; // the run claims minutes of game time
     expect((await post('submit-score', { sessionId: start.sessionId, events })).status).toBe(422);
@@ -141,7 +169,7 @@ describe('api handler', () => {
   });
 
   it('rejects expired sessions', async () => {
-    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub' })).json();
+    const start = await (await post('start-session', { nickname: '小明', mode: 'addsub', rules: RULES_VERSION })).json();
     const { events } = simulate(start.seed, 'addsub', () => 'collide');
     clock += 3 * 60 * 60 * 1000;
     expect((await post('submit-score', { sessionId: start.sessionId, events })).status).toBe(422);
@@ -188,5 +216,101 @@ describe('api handler', () => {
     expect((await pre('https://evil.example')).headers.get('access-control-allow-origin')).toBe(
       'https://cc1973116.github.io',
     );
+  });
+
+  it('asks a page with older game rules to reload', async () => {
+    const old = await post('start-session', { nickname: '小明', mode: 'mixed' });
+    expect(old.status).toBe(409);
+    expect((await old.json()).error).toBe('outdated');
+    const wrong = await post('start-session', { nickname: '小明', mode: 'mixed', rules: RULES_VERSION - 1 });
+    expect(wrong.status).toBe(409);
+  });
+
+});
+
+describe('teacher area', () => {
+  /** Creates a class through the API and returns {code, key}. */
+  async function createClass(label = '四年一班', extra = {}) {
+    const res = await post('teacher-create-class', { label, months: 6, ...extra });
+    return { res, body: await res.json() };
+  }
+
+  /** Plays and submits one finished game in `classCode`. */
+  async function playIn(classCode, nickname, plan) {
+    const start = await (await post('start-session', { nickname, classCode, mode: 'mixed', rules: RULES_VERSION })).json();
+    const { run, events } = simulate(start.seed, 'mixed', plan);
+    clock += run.lastT + 1000;
+    const res = await post('submit-score', { sessionId: start.sessionId, events });
+    expect(res.status).toBe(200);
+    return run;
+  }
+
+  it('lets a teacher create a class and shows the admin key once', async () => {
+    const { res, body } = await createClass();
+    expect(res.status).toBe(200);
+    expect(body.code).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+    expect(body.key).toMatch(/^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$/);
+    const stored = db.classes.get(body.code);
+    expect(stored.teacher_key_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(stored)).not.toContain(body.key.replace('-', ''));
+    // students can now join it
+    expect(await (await post('check-class', { code: body.code })).json()).toMatchObject({ ok: true, label: '四年一班' });
+  });
+
+  it('refuses offensive class names', async () => {
+    const { res } = await createClass('幹你娘班');
+    expect(res.status).toBe(422);
+  });
+
+  it('needs the invite code when the admin set one', async () => {
+    handle = createHandler({ db, toSimplified, randomSeed: () => 4242, hashIp: async (ip) => ip, now: () => clock, teacherInviteCode: 'Spring2027' });
+    expect((await (await get('teacher-config')).json()).inviteRequired).toBe(true);
+    expect((await createClass('五年三班')).res.status).toBe(403);
+    expect((await createClass('五年三班', { invite: ' spring2027 ' })).res.status).toBe(200);
+  });
+
+  it('reports per-operation accuracy, common mistakes and per-student results', async () => {
+    const { body } = await createClass();
+    const { code, key } = body;
+    const runA = await playIn(code, '小明', (k, w) => (w <= 2 ? (k % 3 === 0 ? 'wrong-then-correct' : 'correct') : 'collide'));
+    await playIn(code, '小華', (k, w) => (w <= 1 ? 'correct' : 'collide'));
+    await playIn('K7M3QX', '別班的', () => 'collide');
+
+    const res = await post('teacher-report', { code: code.toLowerCase(), key: key.toLowerCase().replace('-', ' '), range: 'all' });
+    expect(res.status).toBe(200);
+    const { class: cls, report } = await res.json();
+    expect(cls).toMatchObject({ code, label: '四年一班', isActive: true });
+    expect(report.players).toBe(2);
+    expect(report.runs).toBe(2);
+    const ming = report.students.find((s) => s.nickname === '小明');
+    expect(ming.solved).toBe(runA.solved);
+    expect(ming.wrong).toBe(runA.wrong);
+    expect(Object.values(ming.ops).reduce((n, o) => n + o.w, 0)).toBe(runA.wrong);
+    expect(report.mistakes.reduce((n, m) => n + m.count, 0)).toBe(runA.wrong);
+    expect(report.mistakes[0].label).toBeTruthy();
+    expect(report.students.some((s) => s.nickname === '別班的')).toBe(false);
+  });
+
+  it('treats a wrong key and an unknown class the same', async () => {
+    const { body } = await createClass();
+    const wrongKey = await post('teacher-report', { code: body.code, key: 'AAAAA-AAAAA' });
+    const noClass = await post('teacher-report', { code: 'ZZZZZZ', key: body.key });
+    const handMade = await post('teacher-report', { code: 'K7M3QX', key: body.key });
+    for (const r of [wrongKey, noClass, handMade]) {
+      expect(r.status).toBe(403);
+      expect((await r.json()).error).toBe('key');
+    }
+  });
+
+  it('lets the teacher close, reopen and extend the class', async () => {
+    const { body } = await createClass();
+    const act = (action) => post('teacher-update-class', { code: body.code, key: body.key, action });
+    expect((await act('deactivate')).status).toBe(200);
+    expect((await (await post('check-class', { code: body.code })).json()).ok).toBe(false);
+    expect((await act('activate')).status).toBe(200);
+    expect((await (await post('check-class', { code: body.code })).json()).ok).toBe(true);
+    const ext = await (await act('extend')).json();
+    expect(new Date(ext.class.expiresAt).getTime()).toBeGreaterThan(new Date(body.expiresAt).getTime());
+    expect((await act('explode')).status).toBe(400);
   });
 });

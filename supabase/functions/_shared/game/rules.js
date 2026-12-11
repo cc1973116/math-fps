@@ -3,6 +3,13 @@
 
 export const MODES = ['addsub', 'mul', 'mixed'];
 
+/**
+ * Bump whenever a change here or in problems.js/replay.js would make the server replay
+ * a run differently. start-session refuses an older page and asks the player to reload.
+ *   1 = P0–P2, 2 = P3 (common-mistake options, adaptive difficulty)
+ */
+export const RULES_VERSION = 2;
+
 export const RULES = Object.freeze({
   MAX_HP: 100,
   POINTS_PER_CORRECT: 100,
